@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>대화 로그 백업기</title>
+<title>강호록 대화 로그 백업기</title>
 <style id="logcss">
 :root{--bg:#e9e6dc;--fg:#22241f;--sub:#6d6f64;--line:#c9c5b6;--mark:#5c6b3c;color-scheme:light}
 @media(prefers-color-scheme:dark){:root{--bg:#181a16;--fg:#dedcd2;--sub:#8e9184;--line:#353a2f;--mark:#a9bd78;color-scheme:dark}}
@@ -19,6 +19,7 @@ a{color:var(--mark)}
 figure{margin:8px 0 0}
 img{display:block;max-width:100%}
 .miss{color:var(--sub);font-size:13px}
+[hidden]{display:none!important}
 </style>
 <style>
 .tool{border:1px solid var(--line);padding:16px;margin-bottom:28px;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
@@ -29,7 +30,7 @@ textarea{height:200px;resize:vertical;margin-bottom:10px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
 .row input[type=text]{flex:1;min-width:160px;width:auto}
 button{background:var(--mark);color:var(--bg);border:0;padding:9px 16px;font:inherit;cursor:pointer}
-button.ghost{background:transparent;color:var(--mark);border:1px solid var(--mark);padding:4px 10px;font-size:12px;margin-top:6px}
+button.ghost{background:transparent;color:var(--mark);border:1px solid var(--mark);padding:4px 10px;font-size:12px;margin:6px 6px 0 0}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 #stat{color:var(--sub)}
 </style>
@@ -37,7 +38,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 <body>
 <main>
 <section class="tool">
-  <h2>대화 로그 백업기</h2>
+  <h2>강호록 대화 로그 백업기</h2>
   <p>채팅 로그를 그대로 복사해 붙여넣고 [변환]을 누르세요. 이 페이지는 내용을 어디에도 보내지 않고 브라우저 안에서만 처리합니다.</p>
   <textarea id="in" placeholder="이름&#10;문파&#10;경지&#10;장소&#10;23:40&#10;본문&#10;&#10;이름&#10;문파&#10;경지&#10;장소&#10;23:41&#10;본문 …"></textarea>
   <div class="row"><input type="text" id="ttl" placeholder="제목 (저장될 파일 이름)" value="대화 로그"><button id="go">변환</button><button id="save">HTML 파일로 저장</button></div>
@@ -71,33 +72,59 @@ function addText(el,t){
 
 function imageSlot(url){
   const f=document.createElement('figure'),img=new Image();
-  img.alt='공유한 이미지';img.src=url;
+  img.alt='공유한 이미지';
   const miss=document.createElement('div');miss.className='miss';miss.textContent='이미지를 불러오지 못했습니다. 링크가 만료됐을 수 있어요.';miss.hidden=true;
   img.onerror=()=>{img.hidden=true;miss.hidden=false};
-  const link=document.createElement('a');link.href=url;link.textContent='이미지 원본 링크';
+  if(url)img.src=url;else{img.hidden=true;miss.textContent='(이미지 없음)';miss.hidden=false}
+  const link=document.createElement('a');link.href=url||'';link.textContent='이미지 원본 링크';
   const btn=document.createElement('button');btn.className='ghost noexport';btn.textContent='이미지 직접 넣기';
   const fi=document.createElement('input');fi.type='file';fi.accept='image/*';fi.hidden=true;fi.className='noexport';
   btn.onclick=()=>fi.click();
   fi.onchange=()=>{const r=new FileReader();r.onload=()=>{img.onerror=null;img.src=r.result;img.hidden=false;miss.hidden=true};if(fi.files[0])r.readAsDataURL(fi.files[0])};
-  f.append(img,miss,link,document.createElement('br'),btn,fi);
+  const sv=document.createElement('button');sv.className='ghost noexport';sv.textContent='이미지 저장';
+  sv.onclick=async()=>{
+    try{
+      const src=img.getAttribute('src');
+      if(!src){$('stat').textContent='저장할 이미지가 아직 없습니다. 먼저 이미지를 넣어 주세요.';return}
+      const blob=await(await fetch(src.startsWith('data:')?src:url)).blob();
+      const ext=(blob.type.split('/')[1]||'jpg').replace('jpeg','jpg');
+      let name=url?decodeURIComponent(new URL(url).pathname.split('/').pop()||''):'';
+      if(!/\.\w{2,4}$/.test(name))name='이미지.'+ext;
+      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      $('stat').textContent='이미지를 저장했습니다.';
+    }catch(e){
+      if(url)window.open(url,'_blank');
+      $('stat').textContent='바로 저장하지 못했습니다. 열린 탭에서 이미지를 우클릭해 저장해 주세요.';
+    }
+  };
+  f.append(img,miss,url?link:'',document.createElement('br'),sv,btn,fi);
   return f;
 }
 
 function renderBody(el,text){
+  let made=false;
   const parts=text.split(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/);
   for(let i=0;i<parts.length;i+=3){
     addText(el,parts[i]);
     if(i+2<parts.length){
       const label=parts[i+1],url=parts[i+2];
-      if(/cdn\.discordapp|media\.discordapp|\.(png|jpe?g|gif|webp)(\?|$)/i.test(url))el.append(imageSlot(url));
+      if(/cdn\.discordapp|media\.discordapp|\.(png|jpe?g|gif|webp)(\?|$)/i.test(url)){made=true;el.append(imageSlot(url))}
       else{const a=document.createElement('a');a.href=url;a.textContent=label||url;el.append(a)}
     }
   }
+  if(!made&&/대화에 공유한 이미지|이미지 원본 열기/.test(text))el.append(imageSlot(null));
+}
+
+function clean(t){
+  const ws=['삭제'];
+  const re=new RegExp('^(\\d{1,2}:\\d{2})\\s+('+ws.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')$');
+  return t.replace(/\r/g,'').split('\n').filter(l=>!ws.includes(l.trim())).map(l=>re.test(l.trim())?l.trim().replace(re,'$1'):l).join('\n');
 }
 
 function render(){
   log.innerHTML='';
-  const msgs=parse($('in').value);
+  const msgs=parse(clean($('in').value));
   if(!msgs.length){
     $('stat').textContent=$('in').value.trim()?'메시지를 찾지 못했습니다. 이름·문파·경지·장소·시간이 각각 한 줄씩인지 확인해 주세요.':'';
     return;
