@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>대화 로그 백업기</title>
+<style id="logcss">
+:root{--bg:#e9e6dc;--fg:#22241f;--sub:#6d6f64;--line:#c9c5b6;--mark:#5c6b3c;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#181a16;--fg:#dedcd2;--sub:#8e9184;--line:#353a2f;--mark:#a9bd78;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.8 "Nanum Myeongjo","Noto Serif KR",Batang,serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:680px;margin:auto;padding:32px 18px 80px}
+h1{text-align:center;font-size:26px;color:var(--mark);margin:0 0 32px}
+article{border-top:1px solid var(--line);padding:12px 0}
+article header{font-size:12px;color:var(--sub)}
+article header b{font-size:15px;color:var(--mark);margin-right:8px}
+article header span{margin-right:8px}
+article div{white-space:pre-wrap;margin-top:6px}
+a{color:var(--mark)}
+figure{margin:8px 0 0}
+img{display:block;max-width:100%}
+.miss{color:var(--sub);font-size:13px}
+</style>
+<style>
+.tool{border:1px solid var(--line);padding:16px;margin-bottom:28px;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
+.tool h2{margin:0 0 4px;font-size:18px;color:var(--mark)}
+.tool p{margin:0 0 12px;color:var(--sub)}
+textarea,input[type=text]{width:100%;box-sizing:border-box;background:transparent;color:var(--fg);border:1px solid var(--line);padding:10px;font:inherit}
+textarea{height:200px;resize:vertical;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.row input[type=text]{flex:1;min-width:160px;width:auto}
+button{background:var(--mark);color:var(--bg);border:0;padding:9px 16px;font:inherit;cursor:pointer}
+button.ghost{background:transparent;color:var(--mark);border:1px solid var(--mark);padding:4px 10px;font-size:12px;margin-top:6px}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+#stat{color:var(--sub)}
+</style>
+</head>
+<body>
+<main>
+<section class="tool">
+  <h2>대화 로그 백업기</h2>
+  <p>채팅 로그를 그대로 복사해 붙여넣고 [변환]을 누르세요. 이 페이지는 내용을 어디에도 보내지 않고 브라우저 안에서만 처리합니다.</p>
+  <textarea id="in" placeholder="이름&#10;문파&#10;경지&#10;장소&#10;23:40&#10;본문&#10;&#10;이름&#10;문파&#10;경지&#10;장소&#10;23:41&#10;본문 …"></textarea>
+  <div class="row"><input type="text" id="ttl" placeholder="제목 (저장될 파일 이름)" value="대화 로그"><button id="go">변환</button><button id="save">HTML 파일로 저장</button></div>
+  <div class="row"><span id="stat"></span></div>
+</section>
+<section id="log"></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),log=$('log');
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// 이름·문파·경지·장소 4줄 + 시간(HH:MM) 줄을 머리글로 보고 나눈다. 본문은 다음 머리글 전까지.
+function parse(t){
+  const L=t.replace(/\r/g,'').split('\n'),hs=[];
+  for(let i=4;i<L.length;i++){
+    if(!/^\d{1,2}:\d{2}$/.test(L[i].trim()))continue;
+    if(L.slice(i-4,i).every(x=>x.trim()&&x.length<40))hs.push(i);
+  }
+  return hs.map((i,n)=>{
+    const end=n+1<hs.length?hs[n+1]-4:L.length;
+    return{h:L.slice(i-4,i).map(s=>s.trim()),time:L[i].trim(),body:L.slice(i+1,end).join('\n').replace(/^\n+|\s+$/g,'')};
+  });
+}
+
+function addText(el,t){
+  t.split(/(https?:\/\/[^\s)]+)/).forEach(p=>{
+    if(/^https?:\/\//.test(p)){const a=document.createElement('a');a.href=a.textContent=p;el.append(a)}
+    else el.append(p);
+  });
+}
+
+function imageSlot(url){
+  const f=document.createElement('figure'),img=new Image();
+  img.alt='공유한 이미지';img.src=url;
+  const miss=document.createElement('div');miss.className='miss';miss.textContent='이미지를 불러오지 못했습니다. 링크가 만료됐을 수 있어요.';miss.hidden=true;
+  img.onerror=()=>{img.hidden=true;miss.hidden=false};
+  const link=document.createElement('a');link.href=url;link.textContent='이미지 원본 링크';
+  const btn=document.createElement('button');btn.className='ghost noexport';btn.textContent='이미지 직접 넣기';
+  const fi=document.createElement('input');fi.type='file';fi.accept='image/*';fi.hidden=true;fi.className='noexport';
+  btn.onclick=()=>fi.click();
+  fi.onchange=()=>{const r=new FileReader();r.onload=()=>{img.onerror=null;img.src=r.result;img.hidden=false;miss.hidden=true};if(fi.files[0])r.readAsDataURL(fi.files[0])};
+  f.append(img,miss,link,document.createElement('br'),btn,fi);
+  return f;
+}
+
+function renderBody(el,text){
+  const parts=text.split(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/);
+  for(let i=0;i<parts.length;i+=3){
+    addText(el,parts[i]);
+    if(i+2<parts.length){
+      const label=parts[i+1],url=parts[i+2];
+      if(/cdn\.discordapp|media\.discordapp|\.(png|jpe?g|gif|webp)(\?|$)/i.test(url))el.append(imageSlot(url));
+      else{const a=document.createElement('a');a.href=url;a.textContent=label||url;el.append(a)}
+    }
+  }
+}
+
+function render(){
+  log.innerHTML='';
+  const msgs=parse($('in').value);
+  if(!msgs.length){
+    $('stat').textContent=$('in').value.trim()?'메시지를 찾지 못했습니다. 이름·문파·경지·장소·시간이 각각 한 줄씩인지 확인해 주세요.':'';
+    return;
+  }
+  msgs.forEach(m=>{
+    const a=document.createElement('article');
+    const hd=document.createElement('header'),b=document.createElement('b');
+    b.textContent=m.h[0];hd.append(b);
+    [...m.h.slice(1),m.time].forEach(s=>{const sp=document.createElement('span');sp.textContent=s;hd.append(sp)});
+    const body=document.createElement('div');renderBody(body,m.body);
+    a.append(hd,body);log.append(a);
+  });
+  $('stat').textContent=`${msgs.length}개 메시지를 변환했습니다.`;
+}
+
+function save(){
+  if(!log.children.length)return render();
+  const c=log.cloneNode(true);c.querySelectorAll('.noexport').forEach(e=>e.remove());
+  const t=$('ttl').value.trim()||'대화 로그';
+  const html=`<!DOCTYPE html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t)}</title><style>${$('logcss').textContent}</style></head><body><main><h1>${esc(t)}</h1>${c.innerHTML}</main></body></html>`;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download=t+'.html';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+$('go').onclick=render;
+$('save').onclick=save;
+$('in').addEventListener('paste',()=>setTimeout(render,0));
+</script>
+</body>
+</html>
