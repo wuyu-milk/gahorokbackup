@@ -33,6 +33,9 @@ button{background:var(--mark);color:var(--bg);border:0;padding:9px 16px;font:inh
 button.ghost{background:transparent;color:var(--mark);border:1px solid var(--mark);padding:4px 10px;font-size:12px;margin:6px 6px 0 0}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 #stat{color:var(--sub)}
+.pal summary{cursor:pointer;color:var(--mark)}
+.pal label{display:flex;gap:6px;align-items:center}
+input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--line);background:none;cursor:pointer}
 </style>
 </head>
 <body>
@@ -42,6 +45,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
   <p>채팅 로그를 그대로 복사해 붙여넣고 [변환]을 누르세요. 이 페이지는 내용을 어디에도 보내지 않고 브라우저 안에서만 처리합니다.</p>
   <p>강호대화의 대화만 적용됩니다. 일시적 대화방이나 개인대화방 등, 백업 기능이 존재하는 곳에서는 불가합니다.</p>
   <textarea id="in" placeholder="이름&#10;문파&#10;경지&#10;장소&#10;23:40&#10;본문&#10;&#10;이름&#10;문파&#10;경지&#10;장소&#10;23:41&#10;본문 …"></textarea>
+  <details class="pal"><summary>테마 색 바꾸기</summary><div class="row" id="pal"></div></details>
   <div class="row"><input type="text" id="ttl" placeholder="제목 (저장될 파일 이름)" value="대화 로그"><button id="go">변환</button><button id="save">HTML 파일로 저장</button></div>
   <div class="row"><span id="stat"></span></div>
 </section>
@@ -145,11 +149,28 @@ function save(){
   if(!log.children.length)return render();
   const c=log.cloneNode(true);c.querySelectorAll('.noexport').forEach(e=>e.remove());
   const t=$('ttl').value.trim()||'대화 로그';
-  const html=`<!DOCTYPE html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t)}</title><style>${$('logcss').textContent}</style></head><body><main><h1>${esc(t)}</h1>${c.innerHTML}</main></body></html>`;
+  const html=`<!DOCTYPE html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t)}</title><style>${$('logcss').textContent}${theme?`:root{${COLS.map(([k])=>`--${k}:${theme[k]}`).join(';')};color-scheme:${isDark(theme.bg)?'dark':'light'}}`:''}</style></head><body><main><h1>${esc(t)}</h1>${c.innerHTML}</main></body></html>`;
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download=t+'.html';a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
+
+const COLS=[['bg','배경'],['fg','본문 글씨'],['mark','이름·링크'],['sub','문파·시간'],['line','구분선']];
+const PRE={'밝게':{bg:'#e9e6dc',fg:'#22241f',mark:'#5c6b3c',sub:'#6d6f64',line:'#c9c5b6'},'어둡게':{bg:'#181a16',fg:'#dedcd2',mark:'#a9bd78',sub:'#8e9184',line:'#353a2f'}};
+let theme=null;const pick={};
+const isDark=h=>{const n=parseInt(h.slice(1),16);return .299*(n>>16)+.587*(n>>8&255)+.114*(n&255)<128};
+const cur=()=>{const cs=getComputedStyle(document.documentElement);return Object.fromEntries(COLS.map(([k])=>[k,cs.getPropertyValue('--'+k).trim()]))};
+function setTheme(t){
+  const r=document.documentElement;
+  COLS.forEach(([k])=>t?r.style.setProperty('--'+k,t[k]):r.style.removeProperty('--'+k));
+  r.style.colorScheme=t?(isDark(t.bg)?'dark':'light'):'';
+  theme=t;
+  try{t?localStorage.setItem('logTheme',JSON.stringify(t)):localStorage.removeItem('logTheme')}catch(e){}
+  const c=cur();COLS.forEach(([k])=>{pick[k].value=c[k]});
+}
+COLS.forEach(([k,n])=>{const l=document.createElement('label'),i=document.createElement('input');i.type='color';i.oninput=()=>setTheme({...cur(),[k]:i.value});pick[k]=i;l.append(n+' ',i);$('pal').append(l)});
+[...Object.keys(PRE),'초기화'].forEach(n=>{const b=document.createElement('button');b.className='ghost';b.textContent=n;b.onclick=()=>setTheme(PRE[n]||null);$('pal').append(b)});
+try{setTheme(JSON.parse(localStorage.getItem('logTheme')||'null'))}catch(e){setTheme(null)}
 
 $('go').onclick=render;
 $('save').onclick=save;
