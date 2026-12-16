@@ -20,6 +20,12 @@ figure{margin:8px 0 0}
 img{display:block;max-width:100%}
 .miss{color:var(--sub);font-size:13px}
 [hidden]{display:none!important}
+#log:not(:empty){border-bottom:1px solid var(--line)}
+.sep{display:flex;align-items:center;gap:12px;margin:22px 0;color:var(--sub);font-size:13px}
+.sep::before,.sep::after{content:"";flex:1;border-top:2px solid var(--mark)}
+.sep span{outline:none;min-width:1em;text-align:center}
+.sep.plain{gap:0}
+.sep+article{border-top:0}
 </style>
 <style>
 .tool{border:1px solid var(--line);padding:16px;margin-bottom:28px;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
@@ -33,6 +39,12 @@ button{background:var(--mark);color:var(--bg);border:0;padding:9px 16px;font:inh
 button.ghost{background:transparent;color:var(--mark);border:1px solid var(--mark);padding:4px 10px;font-size:12px;margin:6px 6px 0 0}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 #stat{color:var(--sub)}
+@media(min-width:640px){
+  body.wide main{max-width:1400px}
+  body.wide #cols{display:grid;grid-template-columns:1fr 1fr;gap:20px;height:80vh;min-height:420px}
+  body.wide textarea{height:100%;margin:0;resize:none}
+  body.wide #log{height:100%;overflow-y:auto;padding-right:12px;box-sizing:border-box}
+}
 .pal summary{cursor:pointer;color:var(--mark)}
 .pal label{display:flex;gap:6px;align-items:center}
 input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--line);background:none;cursor:pointer}
@@ -44,28 +56,45 @@ input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--line);
   <h2>강호록 대화 로그 백업기</h2>
   <p>채팅 로그를 그대로 복사해 붙여넣고 [변환]을 누르세요. 이 페이지는 내용을 어디에도 보내지 않고 브라우저 안에서만 처리합니다.</p>
   <p>강호대화의 대화만 적용됩니다. 일시적 대화방이나 개인대화방 등, 백업 기능이 존재하는 곳에서는 불가합니다.</p>
-  <textarea id="in" placeholder="이름&#10;문파&#10;경지&#10;장소&#10;23:40&#10;본문&#10;&#10;이름&#10;문파&#10;경지&#10;장소&#10;23:41&#10;본문 …"></textarea>
+  <p>구분선: 원문에 <b>---</b>만 한 줄로 적으면 그 자리에 구분선이 들어갑니다. <b>--- 다음 날 아침</b>처럼 쓰면 구분선 가운데에 글이 표시돼요. 고친 뒤에는 [변환](또는 Ctrl+Enter)을 눌러 주세요.</p>
   <details class="pal"><summary>테마 색 바꾸기</summary><div class="row" id="pal"></div></details>
+  <div class="row"><label><input type="checkbox" id="wide" checked> 좌우로 보기</label></div>
   <div class="row"><input type="text" id="ttl" placeholder="제목 (저장될 파일 이름)" value="대화 로그"><button id="go">변환</button><button id="save">HTML 파일로 저장</button></div>
   <div class="row"><span id="stat"></span></div>
 </section>
+<div id="cols">
+<textarea id="in" placeholder="이름&#10;문파&#10;경지&#10;장소&#10;23:40&#10;본문&#10;&#10;이름&#10;문파&#10;경지&#10;장소&#10;23:41&#10;본문 …"></textarea>
 <section id="log"></section>
+</div>
 </main>
 <script>
 const $=id=>document.getElementById(id),log=$('log');
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-// 이름·문파·경지·장소 4줄 + 시간(HH:MM) 줄을 머리글로 보고 나눈다. 본문은 다음 머리글 전까지.
+// 시간(HH:MM) 줄 바로 위의 짧은 줄들을 머리글로 본다: 이름·문파·경지(·장소). 장소는 없어도 되고, 같은 줄이 연달아 복사된 것은 하나로 합친다.
+const dedupName=n=>{const m=n.match(/^(.+?)\s*\1$/);return m&&m[1].length>=2?m[1]:n};
 function parse(t){
   const L=t.replace(/\r/g,'').split('\n'),hs=[];
-  for(let i=4;i<L.length;i++){
+  for(let i=1;i<L.length;i++){
     if(!/^\d{1,2}:\d{2}$/.test(L[i].trim()))continue;
-    if(L.slice(i-4,i).every(x=>x.trim()&&x.length<40))hs.push(i);
+    let j=i-1;const run=[];
+    while(j>=0&&run.length<6&&L[j].trim()&&L[j].length<40&&!/^\s*-{3,}/.test(L[j])){run.unshift(L[j].trim());j--}
+    const edge=j<0||!L[j].trim()||/^\s*-{3,}/.test(L[j]);              // 머리글 위가 빈 줄(또는 맨 앞)인가
+    const H=(edge?run:run.slice(-4)).filter((x,k,a)=>x!==a[k-1]);
+    if(H.length<3)continue;
+    const h=H.slice(-4);h[0]=dedupName(h[0]);
+    hs.push({i,start:edge?j+1:i-run.slice(-4).length,h});
   }
-  return hs.map((i,n)=>{
-    const end=n+1<hs.length?hs[n+1]-4:L.length;
-    return{h:L.slice(i-4,i).map(s=>s.trim()),time:L[i].trim(),body:L.slice(i+1,end).join('\n').replace(/^\n+|\s+$/g,'')};
+  const sepOf=l=>{const m=l.match(/^\s*-{3,}\s*(.*?)\s*$/);return m?{sep:true,label:m[1]}:null};
+  const items=[];
+  if(!hs.length)return items;
+  L.slice(0,hs[0].start).forEach(l=>{const sp=sepOf(l);if(sp)items.push(sp)});      // 맨 앞의 구분선
+  hs.forEach((m,n)=>{
+    const end=n+1<hs.length?hs[n+1].start:L.length,keep=[],seps=[];
+    L.slice(m.i+1,end).forEach(l=>{const sp=sepOf(l);sp?seps.push(sp):keep.push(l)});   // 본문 속 --- 줄은 구분선으로
+    items.push({h:m.h,time:L[m.i].trim(),body:keep.join('\n').replace(/^\n+|\s+$/g,'')},...seps);
   });
+  return items;
 }
 
 function addText(el,t){
@@ -129,12 +158,17 @@ function clean(t){
 
 function render(){
   log.innerHTML='';
-  const msgs=parse(clean($('in').value));
-  if(!msgs.length){
-    $('stat').textContent=$('in').value.trim()?'메시지를 찾지 못했습니다. 이름·문파·경지·장소·시간이 각각 한 줄씩인지 확인해 주세요.':'';
+  const msgs=parse(clean($('in').value)),cnt=msgs.filter(m=>!m.sep).length;
+  if(!cnt){
+    $('stat').textContent=$('in').value.trim()?'메시지를 찾지 못했습니다. 이름·문파·경지·(장소)·시간이 각각 한 줄씩인지 확인해 주세요.':'';
     return;
   }
   msgs.forEach(m=>{
+    if(m.sep){
+      const d=document.createElement('div');d.className='sep'+(m.label?'':' plain');
+      if(m.label){const sp=document.createElement('span');sp.textContent=m.label;d.append(sp)}
+      log.append(d);return;
+    }
     const a=document.createElement('article');
     const hd=document.createElement('header'),b=document.createElement('b');
     b.textContent=m.h[0];hd.append(b);
@@ -142,14 +176,14 @@ function render(){
     const body=document.createElement('div');renderBody(body,m.body);
     a.append(hd,body);log.append(a);
   });
-  $('stat').textContent=`${msgs.length}개 메시지를 변환했습니다.`;
+  $('stat').textContent=`${cnt}개 메시지를 변환했습니다.`;
 }
 
 function save(){
   if(!log.children.length)return render();
   const c=log.cloneNode(true);c.querySelectorAll('.noexport').forEach(e=>e.remove());
   const t=$('ttl').value.trim()||'대화 로그';
-  const html=`<!DOCTYPE html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t)}</title><style>${$('logcss').textContent}${theme?`:root{${COLS.map(([k])=>`--${k}:${theme[k]}`).join(';')};color-scheme:${isDark(theme.bg)?'dark':'light'}}`:''}</style></head><body><main><h1>${esc(t)}</h1>${c.innerHTML}</main></body></html>`;
+  const html=`<!DOCTYPE html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t)}</title><style>${$('logcss').textContent}${theme?`:root{${COLS.map(([k])=>`--${k}:${theme[k]}`).join(';')};color-scheme:${isDark(theme.bg)?'dark':'light'}}`:''}</style></head><body><main><h1>${esc(t)}</h1><section id="log">${c.innerHTML}</section></main></body></html>`;
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download=t+'.html';a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -172,7 +206,18 @@ COLS.forEach(([k,n])=>{const l=document.createElement('label'),i=document.create
 [...Object.keys(PRE),'초기화'].forEach(n=>{const b=document.createElement('button');b.className='ghost';b.textContent=n;b.onclick=()=>setTheme(PRE[n]||null);$('pal').append(b)});
 try{setTheme(JSON.parse(localStorage.getItem('logTheme')||'null'))}catch(e){setTheme(null)}
 
+$('wide').onchange=()=>document.body.classList.toggle('wide',$('wide').checked);
+document.body.classList.toggle('wide',$('wide').checked);
+let lock=false;
+const syncScroll=(a,b)=>a.addEventListener('scroll',()=>{
+  if(lock||!document.body.classList.contains('wide'))return;
+  lock=true;b.scrollTop=a.scrollTop/Math.max(1,a.scrollHeight-a.clientHeight)*(b.scrollHeight-b.clientHeight);
+  requestAnimationFrame(()=>{lock=false});
+});
+syncScroll($('in'),log);syncScroll(log,$('in'));
+
 $('go').onclick=render;
+$('in').addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')render()});
 $('save').onclick=save;
 $('in').addEventListener('paste',()=>setTimeout(render,0));
 </script>
