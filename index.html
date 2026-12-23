@@ -25,6 +25,8 @@ img{display:block;max-width:100%}
 .sep::before,.sep::after{content:"";flex:1;border-top:2px solid var(--mark)}
 .sep span{outline:none;min-width:1em;text-align:center}
 .sep.plain{gap:0}
+.tag{display:inline-block;border:1px solid var(--mark);border-radius:999px;padding:0 9px;font-size:11px;line-height:1.7;color:var(--mark);margin-right:7px;vertical-align:1px}
+article.sd div{font-style:italic}
 .sep+article{border-top:0}
 </style>
 <style>
@@ -56,6 +58,7 @@ input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--line);
   <h2>강호록 대화 로그 백업기</h2>
   <p>채팅 로그를 그대로 복사해 붙여넣고 [변환]을 누르세요. 이 페이지는 내용을 어디에도 보내지 않고 브라우저 안에서만 처리합니다.</p>
   <p>강호대화의 대화만 적용됩니다. 일시적 대화방이나 개인대화방 등, 백업 기능이 존재하는 곳에서는 불가합니다.</p>
+  <p>사담: 이름 앞이나 본문 맨 앞에 <b>사담</b>이 붙은 채팅은 사담 표시가 붙고 글씨가 기울어져요.</p>
   <p>구분선: 원문에 <b>---</b>만 한 줄로 적으면 그 자리에 구분선이 들어갑니다. <b>--- 다음 날 아침</b>처럼 쓰면 구분선 가운데에 글이 표시돼요. 고친 뒤에는 [변환](또는 Ctrl+Enter)을 눌러 주세요.</p>
   <details class="pal"><summary>테마 색 바꾸기</summary><div class="row" id="pal"></div></details>
   <div class="row"><label><input type="checkbox" id="wide" checked> 좌우로 보기</label></div>
@@ -71,28 +74,60 @@ input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--line);
 const $=id=>document.getElementById(id),log=$('log');
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-// 시간(HH:MM) 줄 바로 위의 짧은 줄들을 머리글로 본다: 이름·문파·경지(·장소). 장소는 없어도 되고, 같은 줄이 연달아 복사된 것은 하나로 합친다.
+// 머리글은 두 가지 모양을 읽는다.
+// (1) 이름·문파·경지(·장소)가 각각 한 줄 + 시간 한 줄  (2) "이름문파경지장소17:11"처럼 한 줄에 붙어 복사된 것
+// 장소는 없어도 되고, 같은 줄이 연달아 복사된 것은 하나로 합친다.
+const SDRE=/^사담[<>:：\]\)\s]*([^<>:：\]\)\s].*)$/;
+const isTag=x=>/^사담[<>:：\]\)\s]*$/.test(x);   // '사담'만 있는 줄
 const dedupName=n=>{const m=n.match(/^(.+?)\s*\1$/);return m&&m[1].length>=2?m[1]:n};
+const RANKS=['초절정','절정','일류','이류','삼류','화경','현경','생사경','입신'];
+const SECTS=['남궁세가','사천당가','하북팽가','제갈세가','모용세가','황보세가','산동악가','개방','소림사','소림','무당파','무당','화산파','화산','청성파','청성','아미파','아미','점창파','점창','곤륜파','곤륜','종남파','종남','공동파','공동','하오문','녹림','장강수로채','사파','마교','천마신교','혈교','철혈맹','무림맹','흑도','관부','표국','상단'];
+// 한 줄 머리글: 경지 낱말을 기준으로 앞(이름+문파)과 뒤(장소)를 나눈다.
+function splitHead(line){
+  const m=line.match(/^(.*?)(\d{1,2}:\d{2})$/);
+  if(!m||!m[1].trim()||m[1].length>60)return null;
+  const pre=m[1];let at=-1,rk='';
+  for(const r of RANKS){const k=pre.indexOf(r);if(k>0&&(at<0||k<at||(k===at&&r.length>rk.length))){at=k;rk=r}}
+  if(at<0)return null;
+  const before=pre.slice(0,at).trim(),place=pre.slice(at+rk.length).trim();
+  let name=before,sect='';
+  for(const x of SECTS)if(before.length>x.length&&before.endsWith(x)&&x.length>sect.length){sect=x;name=before.slice(0,-x.length).trim()}
+  return{h:[name,sect,rk,place].filter(Boolean),time:m[2]};
+}
 function parse(t){
-  const L=t.replace(/\r/g,'').split('\n'),hs=[];
-  for(let i=1;i<L.length;i++){
-    if(!/^\d{1,2}:\d{2}$/.test(L[i].trim()))continue;
+  const L=t.replace(/\r/g,'').split('\n'),hs=[],skipped=[];
+  for(let i=0;i<L.length;i++){
+    const one=splitHead(L[i].trim());
+    if(one){
+      const tag=i>=1&&isTag(L[i-1].trim())&&(i<2||!L[i-2].trim());      // 바로 윗줄이 '사담'뿐이면 사담 표시
+      hs.push({i,start:tag?i-1:i,h:one.h,time:one.time,tag});continue;
+    }
+    if(/[^\s\d]\d{1,2}:\d{2}$/.test(L[i].trim())&&L[i].trim().length<=60)skipped.push(L[i].trim());   // 한 줄 머리글처럼 보이는데 못 읽은 줄
+    if(i<1||!/^\d{1,2}:\d{2}$/.test(L[i].trim()))continue;
     let j=i-1;const run=[];
     while(j>=0&&run.length<6&&L[j].trim()&&L[j].length<40&&!/^\s*-{3,}/.test(L[j])){run.unshift(L[j].trim());j--}
-    const edge=j<0||!L[j].trim()||/^\s*-{3,}/.test(L[j]);              // 머리글 위가 빈 줄(또는 맨 앞)인가
-    const H=(edge?run:run.slice(-4)).filter((x,k,a)=>x!==a[k-1]);
-    if(H.length<3)continue;
-    const h=H.slice(-4);h[0]=dedupName(h[0]);
-    hs.push({i,start:edge?j+1:i-run.slice(-4).length,h});
+    const edge=j<0||!L[j].trim()||/^\s*-{3,}/.test(L[j]);   // 머리글 위가 빈 줄(또는 맨 앞)인가
+    const tag=edge&&run.length>=3&&isTag(run[0]);                     // 머리글 맨 윗줄이 '사담'뿐이면 사담 표시, 그다음 줄이 이름
+    const H=(tag?run.slice(1):edge?run:run.slice(-4)).filter((x,k,a)=>x!==a[k-1]);
+    if(H.length<(tag?2:3))continue;
+    const h=H.slice(-4);
+    hs.push({i,start:edge?j+1:i-run.slice(-4).length,h,time:L[i].trim(),tag});
   }
   const sepOf=l=>{const m=l.match(/^\s*-{3,}\s*(.*?)\s*$/);return m?{sep:true,label:m[1]}:null};
-  const items=[];
+  const items=[];items.skipped=skipped;
   if(!hs.length)return items;
   L.slice(0,hs[0].start).forEach(l=>{const sp=sepOf(l);if(sp)items.push(sp)});      // 맨 앞의 구분선
   hs.forEach((m,n)=>{
     const end=n+1<hs.length?hs[n+1].start:L.length,keep=[],seps=[];
     L.slice(m.i+1,end).forEach(l=>{const sp=sepOf(l);sp?seps.push(sp):keep.push(l)});   // 본문 속 --- 줄은 구분선으로
-    items.push({h:m.h,time:L[m.i].trim(),body:keep.join('\n').replace(/^\n+|\s+$/g,'')},...seps);
+    let body=keep.join('\n').replace(/^\n+|\s+$/g,''),h=m.h,sd=!!m.tag;
+    // 이름 앞의 사담(사담선일 / 사담<선일 / 사담 선일). 사담 뒤에 이름이 더 없으면(사담) 그게 이름이고, 사담사담이면 사담 표시 + 이름 사담.
+    const nm=h[0],dn=dedupName(nm),mm=dn.match(SDRE)||nm.match(SDRE);
+    if(mm)sd=true;
+    h=[mm?mm[1].trim():dn,...h.slice(1)];
+    const bm=body.match(/^사담(?=[\s<>:：\]\)]|$)[<>:：\]\)\s]*/);                        // 본문 맨 앞의 사담
+    if(bm){sd=true;body=body.slice(bm[0].length)}
+    items.push({h,time:m.time,body,sd},...seps);
   });
   return items;
 }
@@ -151,9 +186,7 @@ function renderBody(el,text){
 }
 
 function clean(t){
-  const ws=['삭제'];
-  const re=new RegExp('^(\\d{1,2}:\\d{2})\\s+('+ws.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')$');
-  return t.replace(/\r/g,'').split('\n').filter(l=>!ws.includes(l.trim())).map(l=>re.test(l.trim())?l.trim().replace(re,'$1'):l).join('\n');
+  return t.replace(/\r/g,'').split('\n').filter(l=>l.trim()!=='삭제').map(l=>l.replace(/(\d{1,2}:\d{2})\s*삭제\s*$/,'$1')).join('\n');
 }
 
 function render(){
@@ -169,14 +202,15 @@ function render(){
       if(m.label){const sp=document.createElement('span');sp.textContent=m.label;d.append(sp)}
       log.append(d);return;
     }
-    const a=document.createElement('article');
+    const a=document.createElement('article');if(m.sd)a.className='sd';
     const hd=document.createElement('header'),b=document.createElement('b');
+    if(m.sd){const tg=document.createElement('span');tg.className='tag';tg.textContent='사담';hd.append(tg)}
     b.textContent=m.h[0];hd.append(b);
     [...m.h.slice(1),m.time].forEach(s=>{const sp=document.createElement('span');sp.textContent=s;hd.append(sp)});
     const body=document.createElement('div');renderBody(body,m.body);
     a.append(hd,body);log.append(a);
   });
-  $('stat').textContent=`${cnt}개 메시지를 변환했습니다.`;
+  $('stat').textContent=`${cnt}개 메시지를 변환했습니다.`+(msgs.skipped.length?` 읽지 못한 머리글 후보 ${msgs.skipped.length}줄: “${msgs.skipped[0]}”`:'');
 }
 
 function save(){
